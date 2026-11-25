@@ -8,6 +8,8 @@ import {createDocumentListController, conversionLabel, hasPendingConversions}
 import {uploadWorkspaceFile, completeWorkspaceUpload, validateUploadFile, UploadCompletionError}
     from "../../main/resources/static/js/workspace-upload.mjs";
 
+import {canRemoveWorkspaceMember, removeWorkspaceMember} from "../../main/resources/static/js/workspace-members.mjs";
+
 const html = readFileSync(new URL("../../main/resources/static/workspace.html", import.meta.url), "utf8");
 const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
     .replace(/^\s*import\s+\{[^}]+\}\s+from\s+"[^"]+";/gm, "");
@@ -48,6 +50,7 @@ async function page(options = {}) {
     }
     const events = {}, calls = [], timers = new Map();
     let timerId = 0;
+    const confirmations = [];
     const storage = options.storage || new Map();
     const model = {userId: options.userId ?? 7, completionStatus: options.completionStatus ?? 200,
         targetDocumentId: options.resumeDocumentId ?? 10, fileName: "이력서.docx", documents: options.documents || [
@@ -55,15 +58,27 @@ async function page(options = {}) {
         {id: 11, title: "변환 중인 문서", revision: 1, versionCount: 1, createdAt: "2026-11-08T10:00:00", conversionStatus: "PROCESSING"},
         {id: 12, title: "실패한 문서", revision: 1, versionCount: 1, createdAt: "2026-11-08T10:00:00", conversionStatus: "FAILED"}
     ]};
+    model.members = options.members || [
+        {userId:7, displayName:"생성자", joinedAt:"2026-11-25T12:00:00"},
+        {userId:8, displayName:"<img src=x onerror=alert(1)>", joinedAt:"2026-11-25T12:00:00"},
+        {userId:9, displayName:"다른 멤버", joinedAt:"2026-11-25T12:00:00"}
+    ];
+    model.confirmRemoval = true; model.removalStatus = 204; model.createdBy = 7;
     const json = (value, status = 200) => ({ok: status < 400, status, json: async () => value});
     async function fetchImpl(path, init) {
         calls.push({path, init});
         if (path === "/api/v1/auth/me") return json({id: model.userId, email: "test@example.com", csrfToken: "csrf"});
-        if (path === "/api/v1/workspaces/3") return json({id: 3, name: "테스트팀", createdBy: 7,
-            createdAt: "2026-11-08T10:00:00", members: []});
+        if (path === "/api/v1/workspaces/3") return json({id: 3, name: "테스트팀", createdBy: model.createdBy,
+            createdAt: "2026-11-08T10:00:00", members: model.members.map(member => ({...member}))});
         if (path === "/api/v1/workspaces") return json([{id: 3, name: "테스트팀"}]);
         if (path === "/api/v1/workspaces/3/documents") return json(model.documents);
         if (path === "/api/v1/auth/logout") return json(null);
+        if (/^\/api\/v1\/workspaces\/3\/members\/\d+$/.test(path) && init.method === "DELETE") {
+            if (model.removalGate) await model.removalGate;
+            if (model.removalFailure) throw model.removalFailure;
+            if (model.removalStatus === 204) model.members = model.members.filter(member => member.userId !== Number(path.split("/").at(-1)));
+            return json(null, model.removalStatus);
+        }
         if (path === "/api/v1/workspaces/3/uploads" || /^\/api\/v1\/workspaces\/3\/documents\/\d+\/uploads$/.test(path)) {
             if (model.issuanceGate) await model.issuanceGate;
             model.targetDocumentId = path === "/api/v1/workspaces/3/uploads" ? null : Number(path.split("/")[6]);
@@ -86,7 +101,8 @@ async function page(options = {}) {
     const context = {
         document: {getElementById: id => { assert.ok(nodes.has(id), "Missing HTML element: " + id); return nodes.get(id); },
             createElement: tag => new Element(tag)},
-        window: {addEventListener: (name, listener) => { events[name] = listener; }},
+        window: {addEventListener: (name, listener) => { events[name] = listener; },
+            confirm: message => {confirmations.push(message); return model.confirmRemoval;}},
         location: {pathname: "/workspaces/3", search: options.search || "", assign: value => assignments.push(value), reload() {}},
         sessionStorage: {getItem: key => storage.get(key) ?? null,
             setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key)},
@@ -95,13 +111,14 @@ async function page(options = {}) {
         uploadWorkspaceFile: args => uploadWorkspaceFile({...args, fetchImpl}),
         completeWorkspaceUpload: args => completeWorkspaceUpload({...args, fetchImpl}),
         validateUploadFile, UploadCompletionError,
+        canRemoveWorkspaceMember, removeWorkspaceMember: args => removeWorkspaceMember({...args,fetchImpl}),
         conversionLabel, hasPendingConversions,
         createDocumentListController: args => createDocumentListController({...args, fetchImpl,
             setTimer: callback => { timers.set(++timerId, callback); return timerId; }, clearTimer: id => timers.delete(id)}),
     };
     vm.runInNewContext(script, context, {filename: "workspace-inline.mjs"});
     await flush();
-    return {nodes, calls, events, timers, model, assignments, json, storage};
+    return {nodes, calls, events, timers, model, assignments, json, storage, confirmations};
 }
 
 test("renders document titles as text, labels statuses and only offers PDF for completed documents", async () => {
@@ -323,4 +340,82 @@ test("an existing completion retry takes priority over a history upload target",
     assert.equal(restored.nodes.get("upload-retry").hidden, false);
     assert.equal(restored.nodes.get("upload-file").disabled, true);
     p.events.pagehide(); restored.events.pagehide();
+});
+
+
+function removalButtons(p) { return p.nodes.get("members").children.flatMap(row => row.children[2]?.children || []); }
+function removalButton(p, index = 0) { return removalButtons(p)[index]; }
+function deleteCalls(p) { return p.calls.filter(call => call.init?.method === "DELETE"); }
+
+test("creator sees kick buttons for other members but never for self", async () => {
+    const p = await page();
+    assert.equal(p.nodes.get("member-actions-heading").hidden, false);
+    assert.equal(removalButtons(p).length, 2);
+    assert.equal(p.nodes.get("members").children[0].children[2].children.length, 0);
+    assert.match(removalButton(p).attributes["aria-label"], /<img src=x onerror=alert\(1\)>/);
+    p.events.pagehide();
+});
+
+test("normal member sees no kick action or management column", async () => {
+    const p = await page({userId:8});
+    assert.equal(p.nodes.get("member-actions-heading").hidden, true);
+    assert.equal(removalButtons(p).length, 0); p.events.pagehide();
+});
+
+test("canceling named confirmation never sends DELETE and preserves list", async () => {
+    const p = await page(); p.model.confirmRemoval = false;
+    await removalButton(p).fire("click");
+    assert.equal(p.confirmations.length, 1); assert.match(p.confirmations[0], /<img src=x onerror=alert\(1\)>/);
+    assert.match(p.confirmations[0], /공유 초대 URL로 재가입/);
+    assert.equal(deleteCalls(p).length, 0); assert.equal(p.nodes.get("members").children.length, 3);
+    assert.equal(removalButton(p).disabled, false); p.events.pagehide();
+});
+
+test("successful kick updates only member rows and all counts while preserving document screen", async () => {
+    const p = await page(); const documentRows = p.nodes.get("documents-list").children;
+    await removalButton(p).fire("click");
+    assert.equal(deleteCalls(p).length, 1); assert.equal(deleteCalls(p)[0].path, "/api/v1/workspaces/3/members/8");
+    assert.equal(deleteCalls(p)[0].init.headers["X-CSRF-TOKEN"], "csrf");
+    assert.equal(p.nodes.get("members").children.length, 2);
+    assert.equal(p.nodes.get("member-count").textContent, "2명");
+    assert.equal(p.nodes.get("members-summary").textContent, "2명");
+    assert.equal(p.nodes.get("nav-member-count").textContent, "2");
+    assert.equal(p.nodes.get("documents-list").children, documentRows);
+    assert.equal(p.nodes.get("member-status").dataset.error, "false"); p.events.pagehide();
+});
+
+test("failed kick preserves list and counts and shows safe error text", async () => {
+    for (const status of [403,404,500]) {
+        const p = await page(); p.model.removalStatus = status;
+        await removalButton(p).fire("click");
+        assert.equal(p.nodes.get("members").children.length, 3);
+        assert.equal(p.nodes.get("member-count").textContent, "3명");
+        assert.equal(p.nodes.get("member-status").dataset.error, "true");
+        assert.equal(removalButton(p).disabled, false); p.events.pagehide();
+    }
+});
+
+test("pending kick disables actions and ignores repeated clicks", async () => {
+    const p = await page(); let release;
+    p.model.removalGate = new Promise(resolve => {release = resolve;});
+    const button = removalButton(p); const pending = button.fire("click"); await flush();
+    assert.equal(button.disabled, true); assert.equal(p.nodes.get("logout").disabled, true);
+    assert.equal(p.nodes.get("workspace-select").disabled, true);
+    await button.fire("click"); assert.equal(deleteCalls(p).length, 1); assert.equal(p.confirmations.length, 1);
+    release(); await pending; assert.equal(p.nodes.get("workspace-select").disabled, false); p.events.pagehide();
+});
+
+test("changed login account stops kick and preserves existing list", async () => {
+    const p = await page(); p.model.userId = 8;
+    await removalButton(p).fire("click");
+    assert.equal(deleteCalls(p).length, 0); assert.equal(p.nodes.get("members").children.length, 3);
+    assert.match(p.nodes.get("member-status").textContent, /계정이 바뀌었어요/); p.events.pagehide();
+});
+
+test("late successful response does not update a page that was left", async () => {
+    const p = await page(); let release;
+    p.model.removalGate = new Promise(resolve => {release = resolve;});
+    const pending = removalButton(p).fire("click"); await flush(); p.events.pagehide();
+    release(); await pending;
+    assert.equal(p.nodes.get("members").children.length, 3); assert.equal(p.nodes.get("member-status").hidden, true);
 });
