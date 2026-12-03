@@ -168,7 +168,7 @@ import {createInvitationClient, createInvitationSession} from "/js/shared-invita
       catch (_) {$("membership-status").textContent="가입은 완료됐어요. 내 목록을 다시 확인해 주세요.";}
     } catch(error) {
       if([404,409,410].includes(error.status))state.preview=null;
-      showError(error,true);
+      showError(error);
     } finally {state.busy=false;render();}
   });
   $("switch-account").addEventListener("click",async()=>{
