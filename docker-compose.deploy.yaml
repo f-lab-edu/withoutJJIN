@@ -91,6 +91,32 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  nginx:
+    image: nginx:1.30.8-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./deploy/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - certbot-webroot:/var/www/certbot:ro
+      - letsencrypt:/etc/letsencrypt:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      - outbound
+
+  certbot:
+    image: certbot/certbot:v5.10.0
+    profiles:
+      - tools
+    volumes:
+      - certbot-webroot:/var/www/certbot
+      - letsencrypt:/etc/letsencrypt
+    networks:
+      - outbound
+
+
 networks:
   outbound:
   database:
@@ -99,4 +125,6 @@ networks:
     internal: true
 
 volumes:
-  mysql-data:
+  mysql-data:  #
+  certbot-webroot: # 도메인 확인 파일 공유
+  letsencrypt:  # 인증서, 개인 키, 갱신 정보 보관
