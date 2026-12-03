@@ -75,6 +75,13 @@ test("preview only reads and acceptance explicitly posts token with session and 
     assert.equal(mutation.init.headers["X-CSRF-TOKEN"], "fresh-csrf");
 });
 
+for (const status of [404, 409, 410]) {
+    test("acceptance passes HTTP " + status + " to the invitation page", async () => {
+        const {client} = fixture({status});
+        await assert.rejects(client.accept(token, 7), {status});
+    });
+}
+
 for (const options of [{loggedOut: true}, {noCsrf: true}, {changedAfter: 1}]) {
     test("does not mutate when session, CSRF or expected account is invalid: " + JSON.stringify(options), async () => {
         const f = fixture(options); await assert.rejects(f.client.accept(token, 7));
