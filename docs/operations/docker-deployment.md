@@ -43,6 +43,9 @@ Spring 이미지의 헬스체크는 공개 루트 경로 `/`의 HTTP 응답을 �
 ## 최초 실행
 
 Docker Desktop 또는 Docker Engine과 Compose v2 이상이 필요하다.
+
+현재 Compose에는 발급된 인증서를 사용하는 Nginx도 포함된다. 인증서가 없는 환경에서는
+아래 전체 기동 명령 전에 [HTTPS 최초 발급 준비](https-deployment.md#최초-인증서-발급과-https-전환)를 진행한다.
 저장소 루트에서 PowerShell로 실행한다.
 
 ```powershell
@@ -132,12 +135,19 @@ docker compose --env-file .env.docker -f docker-compose.deploy.yaml exec -T gote
 변환 검증에는 테스트용으로 생성한 DOCX를 사용했다. 실제 AWS·Google 로그인이나
 브라우저의 전체 업로드 흐름을 검증한 결과는 아니다. 테스트용 컨테이너·네트워크·DB 볼륨은 검증 후 정리했다.
 
-## 실제 서버 배포 전 남은 작업
+## EC2 HTTPS 배포
 
-서버 준비 후 도메인·HTTPS·리버스 프록시, 전달 헤더·세션 쿠키 설정, Google 콜백과 S3 CORS,
-IAM 권한, DB 백업·스키마 변경 절차를 실제 배포 환경에 맞춘다.
-현재 앱 포트는 호스트 루프백에만 공개하므로 이 구성만으로 인터넷에 서비스가 노출되지는 않는다.
-Gotenberg의 CPU·메모리 제한은 이번 구성에 포함하지 않았다.
+현재 배포 구성에는 Nginx와 Certbot이 포함된다.
+Nginx가 80·443 포트를 공개하고 Spring의 내부 HTTP 요청을 중계한다.
+
+최초 인증서 발급 전에는 HTTP 전용 Nginx 설정으로 도메인 확인 경로를
+먼저 제공해야 한다. 현재 HTTPS 설정은 발급된 인증서가 있어야 시작할 수 있다.
+
+실제 서버의 HTTPS 구성과 검증 결과는
+[EC2 HTTPS 적용과 인증서 갱신](https-deployment.md)을 참고한다.
+
+앞의 Docker Desktop 검증 결과는 당시의 별도 검증 기록이다.
+DB 백업·스키마 변경 절차와 Gotenberg CPU·메모리 제한은 별도 작업으로 남아 있다.
 
 ## 참고
 
