@@ -1,0 +1,11 @@
+[Unit]
+Description=Renew WithoutJjin TLS certificates and reload Nginx
+Wants=network-online.target
+Requires=docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/ubuntu/withoutjjin-deploy
+ExecStart=/bin/sh /home/ubuntu/withoutjjin-deploy/deploy/renew-certificates.sh
+TimeoutStartSec=20min
